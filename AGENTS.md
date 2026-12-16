@@ -50,4 +50,4 @@ Run commands from the repository root. Prefer existing `make` targets and use `m
 - Do not commit, print, or expose values from `.env`, keys, OAuth credentials or credential-bearing environment variables
 - Do not edit `website/`, `README.md`, `.github/`
 - Never skip pre-commit hooks, or route around by adding `// eslint-disable`, `# noqa`, or equivalent suppressions to silence a rule you would otherwise want to disable in config
-- Never introduce a nested or lower-precedence override file (e.g. a new `.eslintrc.yml` in a subdirectory, or an eslintConfig key in `package.json`)
+- Never introduce a nested or lower-precedence override file (e.g. a new `.eslintrc.yml` or `eslint.config.mjs` in a subdirectory, or an eslintConfig key in `package.json`)
