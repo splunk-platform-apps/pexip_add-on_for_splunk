@@ -38,9 +38,9 @@ help:
 # ── Documentation ────────────────
 
 DOCS_TOOLS_REPO ?= git@github.com:splunk-platform-apps/.github.git
-DOCS_TOOLS_REF ?= docs-v1
+DOCS_TOOLS_REF ?= main
 DOCS_TOOLS_DIR := .docs_site/tooling
-DOCS_TOOL := $(DOCS_TOOLS_DIR)/documentation/docs.sh
+DOCS_TOOL := $(DOCS_TOOLS_DIR)/documentation/app-docs.sh
 
 DOCS_CONTENT ?= docs
 DOCS_LOCAL_DIR ?= website
