@@ -35,7 +35,7 @@ help:
 # ── Documentation ────────────────
 
 DOCS_TOOLS_REPO ?= git@github.com:splunk-platform-apps/.github.git
-DOCS_TOOLS_REF ?= add-docs-central-script
+DOCS_TOOLS_REF ?= main
 DOCS_TOOLS_DIR := .docs_site/tooling
 DOCS_TOOL := $(DOCS_TOOLS_DIR)/documentation/app-docs.sh
 
