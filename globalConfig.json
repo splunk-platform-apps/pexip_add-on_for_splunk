@@ -714,8 +714,36 @@
                 "target": "3rdparty/darwin_x86_64/python39",
                 "dependencies": true,
                 "os": "darwin"
+            },
+            {
+                "name": "cryptography",
+                "version": "43.0.3",
+                "platform": "win_amd64",
+                "python_version": "313",
+                "target": "3rdparty/windows_x86_64/python313",
+                "dependencies": true,
+                "os": "windows"
+            },
+            {
+                "name": "cryptography",
+                "version": "43.0.3",
+                "platform": "manylinux2014_x86_64",
+                "python_version": "313",
+                "target": "3rdparty/linux_x86_64/python313",
+                "dependencies": true,
+                "os": "linux"
+            },
+            {
+                "name": "cryptography",
+                "version": "43.0.3",
+                "platform": "macosx_10_13_x86_64",
+                "python_version": "313",
+                "target": "3rdparty/darwin_x86_64/python313",
+                "dependencies": true,
+                "os": "darwin"
             }
-        ]
+        ],
+        "supportedPythonVersion": ["3.9", "3.13"]
     },
     "options": {
         "restHandlers": [
