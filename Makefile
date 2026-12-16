@@ -1,14 +1,17 @@
-.PHONY: setup-test package clean-build test unit-test run help \
-	docs-fetch docs-refresh docs-sync setup-docs docs-build docs docs-clean
+.PHONY:  setup-venv setup-tests test unit-test modinput-test clean-build build package run help \
+	docs setup-docs docs-fetch docs-sync docs-build docs-clean docs-refresh
 
-APP_NAME := $$(cat package/app.manifest | jq -r '.info.id.name')
-APP_VERSION := $$(cat package/app.manifest | jq -r '.info.id.version')
+APP_NAME := $$(cat globalConfig.json | jq -r '.meta.name')
+APP_VERSION := $$(cat globalConfig.json | jq -r '.meta.version')
+
+PYTHON_PATH := $(shell which python3.9 || pyenv which python3.9 2>/dev/null || which python3)
+VENV_COMMAND := $(PYTHON_PATH) -m venv
+
+VENV := .venv
+UCC_GEN := $(VENV)/bin/ucc-gen
 
 OUTPUT_PATH := output
 OUTPUT_BUILD_PATH := $(OUTPUT_PATH)/$(APP_NAME)
-
-SRC_PATH   := $(CURDIR)/package
-DIST_PATH := $(CURDIR)/dist
 
 SPLUNK_HOST ?= localhost
 SPLUNK_HEC_TOKEN ?= 00000000-0000-0000-0000-000000000000
@@ -35,16 +38,15 @@ help:
 # ── Documentation ────────────────
 
 DOCS_TOOLS_REPO ?= git@github.com:splunk-platform-apps/.github.git
-DOCS_TOOLS_REF ?= main
+DOCS_TOOLS_REF ?= docs-v1
 DOCS_TOOLS_DIR := .docs_site/tooling
-DOCS_TOOL := $(DOCS_TOOLS_DIR)/documentation/app-docs.sh
+DOCS_TOOL := $(DOCS_TOOLS_DIR)/documentation/docs.sh
 
 DOCS_CONTENT ?= docs
 DOCS_LOCAL_DIR ?= website
 DOCS_HOST ?= localhost
 DOCS_PORT ?= 3000
 NPM ?= npm
-# Make them environment variable for usage in the script
 export DOCS_CONTENT DOCS_LOCAL_DIR DOCS_HOST DOCS_PORT NPM
 
 docs-fetch: ## Fetch or refresh the shared docs template
@@ -79,34 +81,17 @@ docs-clean: ## Remove generated docs files and installed dependencies
 
 # ── Build ──────────────────────────
 
-package: ## Package the app
-	mkdir -p $(OUTPUT_BUILD_PATH)
-	cp -r $(SRC_PATH)/* $(OUTPUT_BUILD_PATH)
-	mkdir -p $(DIST_PATH)
-	COPYFILE_DISABLE=1 tar --exclude-from=.gitignore -C $(OUTPUT_PATH) -zcvf dist/$(APP_NAME)-$(APP_VERSION).tar.gz $(APP_NAME)/
+setup-venv: ## Create Python virtual environment
+	$(VENV_COMMAND) $(VENV)
+	. $(VENV)/bin/activate && pip install --upgrade splunk-add-on-ucc-framework
 
-# ── Testing ────────────────────────
+build: setup-venv ## Build with UCC
+	$(UCC_GEN) build --ta-version=$(APP_VERSION);
 
-PYTHON ?= python3.13
-TEST_VENV ?= .venv
+package: build ## Build and package with UCC
+	mkdir -p dist
+	$(UCC_GEN) package --path $(OUTPUT_BUILD_PATH) -o dist
 
-PYTHON_PATH := $(shell which python3.9 || pyenv which python3.9 2>/dev/null || which python3)
-VENV_COMMAND := $(PYTHON_PATH) -m venv
-
-VENV := .venv
-
-setup-test: ## Create the test environment and install dependencies
-	$(PYTHON) -m venv "$(TEST_VENV)"
-	@if [ -f tests/test-requirements.txt ]; then \
-		"$(TEST_VENV)/bin/python" -m pip install -r tests/test-requirements.txt; \
-	fi
-
-test: setup-test ## Run the app package tests
-	@if [ -d tests ] && [ -n "$$(find tests -type f -name 'test_*.py' -print -quit)" ]; then \
-		"$(TEST_VENV)/bin/python" -m pytest --disable-plugin-autoload tests; \
-	else \
-		echo "Skipping pytest because tests/ contains no test_*.py files."; \
-	fi
 
 # ── Clean ──────────────────────────
 
@@ -115,20 +100,52 @@ clean-build: ## Remove build artifacts
 
 # ── Docker Development ─────────────────────────
 
-run: ## Run app in docker container
+run: ## Run add-on in docker container
 	$(RUN_PREPARE)
 	@if [ -f "docker-compose.yml" ]; then \
 		( \
-		export SPLUNK_APP_ID="$(APP_NAME)"; \
-		export SPLUNK_APP_PACKAGE="$(OUTPUT_BUILD_PATH)"; \
-		export SPLUNK_HEC_TOKEN="$(SPLUNK_HEC_TOKEN)"; \
-		export SPLUNK_USER="$(SPLUNK_USER)"; \
-		export SPLUNK_PASSWORD="$(SPLUNK_PASSWORD)"; \
-		docker compose up -d; \
-		echo "Waiting for Splunk to be ready..."; \
-		until docker compose logs splunk 2>&1 | grep -q "Ansible playbook complete"; do sleep 1; printf "."; done; \
-		echo " SPLUNK READY"; \
+			export SPLUNK_APP_ID="$(APP_NAME)"; \
+			export SPLUNK_APP_PACKAGE="$(OUTPUT_BUILD_PATH)"; \
+			export SPLUNK_HEC_TOKEN="$(SPLUNK_HEC_TOKEN)"; \
+			export SPLUNK_USER="$(SPLUNK_USER)"; \
+			export SPLUNK_PASSWORD="$(SPLUNK_PASSWORD)"; \
+			docker compose up -d; \
+			echo "Waiting for Splunk to be ready..."; \
+			until docker compose logs splunk 2>&1 | grep -q "Ansible playbook complete"; do sleep 1; printf "."; done; \
+			echo " SPLUNK READY"; \
 		); \
 	else \
 		echo "Skipping: docker-compose.yml file not found"; \
+	fi
+
+# ── Tests ─────────────────────────
+
+setup-tests: ## Setup tests virtual environment
+	$(VENV_COMMAND) $(VENV)
+	. $(VENV)/bin/activate && pip install -r tests/test-requirements.txt
+
+test: unit-test ## Run default test suite (unit tests)
+
+unit-test: setup-tests ## Run unit tests
+	@if [ -d "tests/unit" ]; then \
+		( . $(VENV)/bin/activate; pytest -v tests/unit ); \
+	else \
+		echo "Skipping: tests/unit directory not found"; \
+	fi
+
+modinput-test: setup-tests ## Run modinput functional tests
+	$(MODINPUT_TEST_PREPARE)
+	@if [ -d "tests/modinput_functional" ]; then \
+		( . $(VENV)/bin/activate; \
+		pytest -vvv -n 1 \
+			--splunk-type=external \
+			--splunk-hec-token="$(SPLUNK_HEC_TOKEN)" \
+			--splunk-user="$(SPLUNK_USER)" \
+			--splunk-password="$(SPLUNK_PASSWORD)" \
+			--password="$(SPLUNK_PASSWORD)" \
+			--splunk-web-scheme=https \
+			--splunk-host="$(SPLUNK_HOST)" \
+			tests/modinput_functional ); \
+	else \
+		echo "Skipping: tests/modinput_functional directory not found"; \
 	fi
