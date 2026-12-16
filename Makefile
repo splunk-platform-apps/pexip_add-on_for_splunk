@@ -1,10 +1,10 @@
-.PHONY:  setup-venv setup-tests test unit-test modinput-test clean-build build package run help \
+.PHONY:  setup-venv setup-test test unit-test modinput-test clean-build build package run help \
 	docs setup-docs docs-fetch docs-sync docs-build docs-clean docs-refresh
 
 APP_NAME := $$(cat globalConfig.json | jq -r '.meta.name')
 APP_VERSION := $$(cat globalConfig.json | jq -r '.meta.version')
 
-PYTHON_PATH := $(shell which python3.9 || pyenv which python3.9 2>/dev/null || which python3)
+PYTHON_PATH ?= python3.13
 VENV_COMMAND := $(PYTHON_PATH) -m venv
 
 VENV := .venv
@@ -120,9 +120,11 @@ run: ## Run add-on in docker container
 
 # ── Tests ─────────────────────────
 
-setup-tests: ## Setup tests virtual environment
+setup-test: ## Create the test environment and install dependencies
 	$(VENV_COMMAND) $(VENV)
-	. $(VENV)/bin/activate && pip install -r tests/test-requirements.txt
+	@if [ -f tests/test-requirements.txt ]; then \
+		"$(VENV)/bin/python" -m pip install -r tests/test-requirements.txt; \
+	fi
 
 test: unit-test ## Run default test suite (unit tests)
 
