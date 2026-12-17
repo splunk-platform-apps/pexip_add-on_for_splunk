@@ -1,9 +1,10 @@
-.PHONY: check-node docs-fetch docs-sync setup-venv setup-tests setup-docs build package docs-build docs docs-clean test unit-test modinput-test run help
+.PHONY:  setup-venv setup-test test unit-test modinput-test clean-build build package run help \
+	docs setup-docs docs-fetch docs-sync docs-build docs-clean docs-refresh
 
 APP_NAME := $$(cat globalConfig.json | jq -r '.meta.name')
 APP_VERSION := $$(cat globalConfig.json | jq -r '.meta.version')
 
-PYTHON_PATH := $(shell which python3.9 || pyenv which python3.9 2>/dev/null || which python3)
+PYTHON_PATH ?= python3.13
 VENV_COMMAND := $(PYTHON_PATH) -m venv
 
 VENV := .venv
@@ -16,24 +17,6 @@ SPLUNK_HOST ?= localhost
 SPLUNK_HEC_TOKEN ?= 00000000-0000-0000-0000-000000000000
 SPLUNK_USER ?= admin
 SPLUNK_PASSWORD ?= Chang3d!
-
-# Repo that contains the Docusaurus site
-DOCS_SITE_REPO ?= git@github.com:splunk-platform-apps/.github.git
-# Branch, tag or commit SHA
-DOCS_SITE_REF  ?= main
-# Folder inside that repo that contains package.json
-DOCS_SITE_SUBDIR ?= documentation/boilerplate
-# Local, git-ignored working copy
-DOCS_SITE_DIR  ?= .docs-site
-# local overrides (docusaurus.config.ts)
-DOCS_LOCAL_DIR ?= website
-# Markdown sources in this repo
-DOCS_CONTENT   ?= $(CURDIR)/docs
-NPM       ?= npm
-DOCS_HOST ?= localhost
-DOCS_PORT ?= 3000
-# Where package.json lives after checkout
-DOCS_SITE_PATH := $(DOCS_SITE_DIR)/$(DOCS_SITE_SUBDIR)
 
 MODINPUT_TEST_PREPARE ?= true
 RUN_PREPARE ?= true
@@ -52,52 +35,55 @@ export PRINT_HELP_PYSCRIPT
 help:
 	@cat $(MAKEFILE_LIST) | python3 -c "$$PRINT_HELP_PYSCRIPT"
 
-check-node:
-	@command -v node >/dev/null 2>&1 || { echo "Node.js is required (>= 18). Install it first."; exit 1; }
-	@command -v $(NPM) >/dev/null 2>&1 || { echo "$(NPM) not found."; exit 1; }
+# ── Documentation ────────────────
 
-# ── Docs Retrieval ──────────────────────────
+DOCS_TOOLS_REPO ?= git@github.com:splunk-platform-apps/.github.git
+DOCS_TOOLS_REF ?= main
+DOCS_TOOLS_DIR := .docs_site/tooling
+DOCS_TOOL := $(DOCS_TOOLS_DIR)/documentation/app-docs.sh
 
-docs-fetch: ## Fetch only standard configuration files
-	@mkdir -p $(DOCS_SITE_DIR)
-	@if [ ! -d $(DOCS_SITE_DIR)/.git ]; then \
-		git -C $(DOCS_SITE_DIR) init -q && \
-		git -C $(DOCS_SITE_DIR) remote add origin $(DOCS_SITE_REPO); \
+DOCS_CONTENT ?= docs
+DOCS_LOCAL_DIR ?= website
+DOCS_HOST ?= localhost
+DOCS_PORT ?= 3000
+NPM ?= npm
+export DOCS_CONTENT DOCS_LOCAL_DIR DOCS_HOST DOCS_PORT NPM
+
+docs-fetch: ## Fetch or refresh the shared docs template
+	@if [ -d "$(DOCS_TOOLS_DIR)/.git" ]; then \
+		git -C "$(DOCS_TOOLS_DIR)" pull --ff-only origin "refs/heads/$(DOCS_TOOLS_REF)"; \
 	else \
-		git -C $(DOCS_SITE_DIR) remote set-url origin $(DOCS_SITE_REPO); \
+		git clone --depth 1 --sparse --branch "$(DOCS_TOOLS_REF)" -- "$(DOCS_TOOLS_REPO)" "$(DOCS_TOOLS_DIR)"; \
 	fi
-	git -C $(DOCS_SITE_DIR) sparse-checkout set $(DOCS_SITE_SUBDIR)
-	git -C $(DOCS_SITE_DIR) fetch --depth 1 origin $(DOCS_SITE_REF)
-	git -C $(DOCS_SITE_DIR) checkout --force FETCH_HEAD
-	@test -f $(DOCS_SITE_PATH)/package.json || \
-		{ echo "package.json not found in $(DOCS_SITE_PATH). Check DOCS_SITE_SUBDIR."; exit 1; }
+	@if [ ! -f "$(DOCS_TOOL)" ]; then \
+		git -C "$(DOCS_TOOLS_DIR)" sparse-checkout set -- documentation; \
+	fi
+	bash "$(DOCS_TOOL)" fetch "$(CURDIR)"
 
-docs-sync: docs-fetch ## Copy local site files (docusaurus.config.ts, ...) into the site folder
-	cp -R $(DOCS_LOCAL_DIR)/. $(DOCS_SITE_PATH)/
-	cp -R $(DOCS_CONTENT)/. $(DOCS_SITE_PATH)/docs
+docs-refresh: docs-fetch ## Refresh the shared docs tooling without building
 
-# ── Environment Setup ──────────────────────────
+docs-sync: docs-fetch ## Assemble the docs site from the template and app files
+	bash "$(DOCS_TOOL)" sync "$(CURDIR)"
+
+setup-docs: docs-sync ## Assemble the docs site and install its dependencies
+	bash "$(DOCS_TOOL)" setup "$(CURDIR)"
+
+docs-build: setup-docs ## Build the static docs site
+	bash "$(DOCS_TOOL)" build "$(CURDIR)"
+
+docs: docs-build ## Build and serve the docs site locally
+	bash "$(DOCS_TOOL)" serve "$(CURDIR)"
+
+docs-clean: ## Remove generated docs files and installed dependencies
+	@if [ -f "$(DOCS_TOOL)" ]; then \
+		bash "$(DOCS_TOOL)" clean "$(CURDIR)"; \
+	fi
+
+# ── Build ──────────────────────────
 
 setup-venv: ## Create Python virtual environment
 	$(VENV_COMMAND) $(VENV)
 	. $(VENV)/bin/activate && pip install --upgrade splunk-add-on-ucc-framework
-
-setup-tests: ## Setup tests virtual environment
-	$(VENV_COMMAND) $(VENV)
-	. $(VENV)/bin/activate && pip install -r tests/test-requirements.txt
-
-setup-docs: check-node docs-sync ## Install Docusaurus dependencies
-	@cd $(DOCS_SITE_PATH) && \
-	if [ -f package-lock.json ]; then lock=package-lock.json; else lock=package.json; fi; \
-	hash=$$(cksum$$lock); \
-	if [ ! -d node_modules ] || [ "$$hash" != "$$(cat node_modules/.lock-hash 2>/dev/null)" ]; then \
-		if [ -f package-lock.json ]; then $(NPM) ci; else $(NPM) install; fi && \
-		echo "$$hash" > node_modules/.lock-hash; \
-	else \
-		echo "Docs dependencies up to date."; \
-	fi
-
-# ── Build ──────────────────────────
 
 build: setup-venv ## Build with UCC
 	$(UCC_GEN) build --ta-version=$(APP_VERSION);
@@ -106,16 +92,11 @@ package: build ## Build and package with UCC
 	mkdir -p dist
 	$(UCC_GEN) package --path $(OUTPUT_BUILD_PATH) -o dist
 
-docs-build: setup-docs ## Build static site into .docs-site
-	cd $(DOCS_SITE_PATH) && DOCS_PATH=$(DOCS_CONTENT) npx docusaurus build
-
-docs: docs-build ## Serve the production build locally
-	cd $(DOCS_SITE_PATH) && npx docusaurus serve --host $(DOCS_HOST) --port $(DOCS_PORT)
 
 # ── Clean ──────────────────────────
 
-docs-clean: ## Remove the fetched site, dependencies and build output
-	rm -rf $(DOCS_SITE_DIR)
+clean-build: ## Remove build artifacts
+	rm -rf $(OUTPUT_BUILD_PATH)
 
 # ── Docker Development ─────────────────────────
 
@@ -139,17 +120,23 @@ run: ## Run add-on in docker container
 
 # ── Tests ─────────────────────────
 
+setup-test: ## Create the test environment and install dependencies
+	$(VENV_COMMAND) $(VENV)
+	@if [ -f tests/test-requirements.txt ]; then \
+		"$(VENV)/bin/python" -m pip install -r tests/test-requirements.txt; \
+	fi
+
 test: unit-test ## Run default test suite (unit tests)
 
-unit-test: setup-tests ## Run unit tests
+unit-test: $(if $(wildcard tests/unit/.),setup-test) ## Run unit tests
 	@if [ -d "tests/unit" ]; then \
 		( . $(VENV)/bin/activate; pytest -v tests/unit ); \
 	else \
 		echo "Skipping: tests/unit directory not found"; \
 	fi
 
-modinput-test: setup-tests ## Run modinput functional tests
-	$(MODINPUT_TEST_PREPARE)
+modinput-test: $(if $(wildcard tests/modinput_functional/.),setup-test) ## Run modinput functional tests
+	$(if $(wildcard tests/modinput_functional/.),$(MODINPUT_TEST_PREPARE))
 	@if [ -d "tests/modinput_functional" ]; then \
 		( . $(VENV)/bin/activate; \
 		pytest -vvv -n 1 \
