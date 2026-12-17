@@ -128,15 +128,15 @@ setup-test: ## Create the test environment and install dependencies
 
 test: unit-test ## Run default test suite (unit tests)
 
-unit-test: setup-tests ## Run unit tests
+unit-test: $(if $(wildcard tests/unit/.),setup-test) ## Run unit tests
 	@if [ -d "tests/unit" ]; then \
 		( . $(VENV)/bin/activate; pytest -v tests/unit ); \
 	else \
 		echo "Skipping: tests/unit directory not found"; \
 	fi
 
-modinput-test: setup-tests ## Run modinput functional tests
-	$(MODINPUT_TEST_PREPARE)
+modinput-test: $(if $(wildcard tests/modinput_functional/.),setup-test) ## Run modinput functional tests
+	$(if $(wildcard tests/modinput_functional/.),$(MODINPUT_TEST_PREPARE))
 	@if [ -d "tests/modinput_functional" ]; then \
 		( . $(VENV)/bin/activate; \
 		pytest -vvv -n 1 \
